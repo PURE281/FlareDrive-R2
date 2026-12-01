@@ -96,6 +96,7 @@
             <div class="file-info-container">
               <div class="file-name" v-text="file.key.split('/').pop()"></div>
               <div class="file-attr">
+                <span v-if="search" v-text="filePathOf(file.key)"></span>
                 <span v-text="new Date(file.uploaded).toLocaleString()"></span>
                 <span v-text="formatSize(file.size)"></span>
               </div>
@@ -203,14 +204,17 @@ export default {
     clipboard: null,
     focusedItem: null,
     loading: false,
-    sortBy: "name",
-    sortAsc: true,
+    sortBy: "time",
+    sortAsc: false,
     search: "",
     showContextMenu: false,
     showMenu: false,
     showUploadPopup: false,
     uploadProgress: null,
     uploadQueue: [],
+    searchFiles: [],
+    searchFolders: [],
+    searchLoadedFor: null,
   }),
 
   computed: {
@@ -232,7 +236,7 @@ export default {
     },
 
     filteredFiles() {
-      let files = this.files;
+      let files = this.search ? this.searchFiles : this.files;
       if (this.search) {
         files = files.filter((file) =>
           file.key.split("/").pop().includes(this.search)
@@ -262,11 +266,13 @@ export default {
     },
 
     filteredFolders() {
-      let folders = this.folders;
+      let folders = this.search ? this.searchFolders : this.folders;
       if (this.search) {
-        folders = folders.filter((folder) => folder.includes(this.search));
+        folders = folders.filter((folder) =>
+          folder.replace(/\/$/, "").split("/").pop().includes(this.search)
+        );
       }
-      const dir = this.sortAsc ? 1 : -1;
+      const dir = this.sortBy === "name" ? (this.sortAsc ? 1 : -1) : 1;
       return [...folders].sort(
         (a, b) => a.localeCompare(b, "zh-CN", { numeric: true }) * dir
       );
@@ -315,6 +321,30 @@ export default {
           this.folders = files.folders;
           this.loading = false;
         });
+    },
+
+    async ensureSearchFiles() {
+      const prefix = this.cwd;
+      if (this.searchLoadedFor === prefix) return;
+      this.searchLoadedFor = prefix;
+      this.loading = true;
+      try {
+        const items = await this.getAllItems(prefix);
+        if (this.searchLoadedFor !== prefix) return;
+        this.searchFiles = items.filter(
+          (item) => !item.key.endsWith("/_$folder$")
+        );
+        this.searchFolders = items
+          .filter((item) => item.key.endsWith("/_$folder$"))
+          .map((item) => item.key.slice(0, -9));
+      } finally {
+        if (this.searchLoadedFor === prefix) this.loading = false;
+      }
+    },
+
+    filePathOf(key) {
+      const idx = key.lastIndexOf("/");
+      return idx === -1 ? "" : key.slice(0, idx + 1);
     },
 
     formatSize(size) {
@@ -682,9 +712,15 @@ export default {
   },
 
   watch: {
+    search(val) {
+      if (val) this.ensureSearchFiles();
+    },
+
     cwd: {
       handler() {
         this.fetchFiles();
+        this.searchLoadedFor = null;
+        if (this.search) this.ensureSearchFiles();
         const url = new URL(window.location);
         if ((url.searchParams.get("p") || "") !== this.cwd) {
           this.cwd
